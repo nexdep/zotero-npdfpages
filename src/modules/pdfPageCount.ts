@@ -8,6 +8,7 @@ const PDF_PAGE_COUNT_REFRESH_EVENTS = new Set([
   "trash",
   "refresh",
 ]);
+const PDF_PAGE_COUNT_REFRESH_DELAY_MS = 500;
 const PDF_PAGE_COUNT_SQL_FIELD = `
   CAST((
     COALESCE((
@@ -80,17 +81,96 @@ const pdfPageCountSearchCondition = {
   special: false,
 };
 
-export async function refreshPDFPageCounts(): Promise<void> {
+/**
+ * Reloads the page-count cache. Returns true when any cached count changed.
+ */
+export async function refreshPDFPageCounts(): Promise<boolean> {
   const result = await Zotero.DB.queryAsync(PDF_PAGE_COUNT_CACHE_SQL);
   const rows = Array.from((result ?? []) as unknown as ArrayLike<PageCountRow>);
 
-  pdfPageCounts = new Map(
+  const next = new Map<number, number>(
     rows.map((row) => [Number(row.itemID), Number(row.pages) || 0]),
   );
+  const changed = !pageCountMapsEqual(pdfPageCounts, next);
+  pdfPageCounts = next;
+  return changed;
+}
+
+export function pageCountMapsEqual(
+  a: ReadonlyMap<number, number>,
+  b: ReadonlyMap<number, number>,
+): boolean {
+  if (a.size !== b.size) {
+    return false;
+  }
+  for (const [id, pages] of a) {
+    if (b.get(id) !== pages) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function clearPDFPageCounts(): void {
+  cancelScheduledPDFPageCountRefresh();
   pdfPageCounts = new Map();
+}
+
+/**
+ * Notes and annotations never hold PDF pages, and they are saved repeatedly
+ * while the user types. Reacting to them rebuilt the item tree mid-typing and
+ * stole focus from the note editor, so their events are ignored.
+ */
+export function isPageCountRelevantEvent(
+  event: string,
+  type: string,
+  ids: Array<string | number>,
+): boolean {
+  if (type !== "item" || !PDF_PAGE_COUNT_REFRESH_EVENTS.has(event)) {
+    return false;
+  }
+  // Deleted items can no longer be looked up, so always refresh for them.
+  if (event === "delete") {
+    return true;
+  }
+  return ids.some((id) => {
+    const item = Zotero.Items.get(Number(id)) as Zotero.Item | false;
+    if (!item) {
+      return true;
+    }
+    return !item.isNote() && !item.isAnnotation();
+  });
+}
+
+let scheduledRefresh: ReturnType<typeof setTimeout> | undefined;
+
+export function cancelScheduledPDFPageCountRefresh(): void {
+  if (scheduledRefresh !== undefined) {
+    clearTimeout(scheduledRefresh);
+    scheduledRefresh = undefined;
+  }
+}
+
+/**
+ * Coalesces bursts of item events into one cache reload, and rebuilds the
+ * item tree columns only when a page count actually changed.
+ */
+export function schedulePDFPageCountRefresh(): void {
+  cancelScheduledPDFPageCountRefresh();
+  scheduledRefresh = setTimeout(async () => {
+    scheduledRefresh = undefined;
+    try {
+      if (!addon.data.alive) {
+        return;
+      }
+      const changed = await refreshPDFPageCounts();
+      if (changed && addon.data.alive) {
+        Zotero.ItemTreeManager.refreshColumns();
+      }
+    } catch (error) {
+      Zotero.logError(error as Error);
+    }
+  }, PDF_PAGE_COUNT_REFRESH_DELAY_MS);
 }
 
 export function getItemPDFPageCount(item: unknown): number {
@@ -135,13 +215,11 @@ export function registerPDFPageCountColumn(): string | false {
 export function registerPDFPageCountNotifier(): string {
   return Zotero.Notifier.registerObserver(
     {
-      notify: async (event, type) => {
-        if (type !== "item" || !PDF_PAGE_COUNT_REFRESH_EVENTS.has(event)) {
+      notify: async (event, type, ids) => {
+        if (!isPageCountRelevantEvent(event, type, ids)) {
           return;
         }
-
-        await refreshPDFPageCounts();
-        Zotero.ItemTreeManager.refreshColumns();
+        schedulePDFPageCountRefresh();
       },
     },
     ["item"],
