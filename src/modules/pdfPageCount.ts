@@ -5,6 +5,7 @@ const PDF_PAGE_COUNT_REFRESH_EVENTS = new Set([
   "add",
   "modify",
   "delete",
+  "trash",
   "refresh",
 ]);
 const PDF_PAGE_COUNT_SQL_FIELD = `
@@ -23,6 +24,7 @@ const PDF_PAGE_COUNT_SQL_FIELD = `
       LEFT JOIN fulltextItems FI ON FI.itemID = IA.itemID
       WHERE IA.parentItemID = items.itemID
         AND IA.contentType = 'application/pdf'
+        AND IA.itemID NOT IN (SELECT itemID FROM deletedItems)
     ), 0)
   ) AS TEXT)
 `;
@@ -40,6 +42,7 @@ const PDF_PAGE_COUNT_CACHE_SQL = `SELECT itemID, SUM(pages) AS pages
     LEFT JOIN fulltextItems FI ON FI.itemID = IA.itemID
     WHERE IA.contentType = 'application/pdf'
       AND IA.parentItemID IS NOT NULL
+      AND IA.itemID NOT IN (SELECT itemID FROM deletedItems)
   )
   GROUP BY itemID
 `;

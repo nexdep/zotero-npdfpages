@@ -1,4 +1,10 @@
-import { ZoteroToolkit } from "zotero-plugin-toolkit";
+import {
+  BasicTool,
+  makeHelperTool,
+  ProgressWindowHelper,
+  UITool,
+  unregister,
+} from "zotero-plugin-toolkit";
 import { config } from "../../package.json";
 
 export { createZToolkit };
@@ -24,4 +30,25 @@ function initZToolkit(_ztoolkit: ReturnType<typeof createZToolkit>) {
     "default",
     `chrome://${config.addonRef}/content/icons/pdf-pages-icon-96.png`,
   );
+}
+
+/**
+ * On-demand toolkit: only the modules used by this plugin are bundled.
+ */
+class ZoteroToolkit extends BasicTool {
+  UI: UITool;
+  ProgressWindow: typeof ProgressWindowHelper;
+
+  constructor() {
+    super();
+    this.UI = new UITool(this);
+    this.ProgressWindow = makeHelperTool(ProgressWindowHelper, this);
+  }
+
+  /**
+   * Unregister everything created by the modules.
+   */
+  unregisterAll() {
+    unregister(this);
+  }
 }
