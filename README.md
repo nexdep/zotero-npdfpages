@@ -7,8 +7,7 @@ Minimal Zotero plugin that adds:
 - a sortable `PDF Pages` column to the item tree
 - a `PDF Pages` condition in Advanced Search
 
-Version 0.2.0 requires Zotero 10 and is marked compatible through Zotero
-10.0.x.
+Requires Zotero 10 and is marked compatible through Zotero 11.x.
 
 The item-tree column is hidden by default and can be enabled from the column
 picker. The advanced-search condition supports `is`, `is not`, `is less than`,
